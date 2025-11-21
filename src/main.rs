@@ -10,24 +10,27 @@ use piston::input::{RenderArgs, RenderEvent, UpdateArgs, UpdateEvent};
 use piston::window::WindowSettings;
 
 use std::f32;
-use std::rc::{Rc, Weak};
-use std::cell::RefCell;
 
 static SCR_WIDTH: u32 = 1000;
 static SCR_HEIGHT: u32 = 1000;
 
 static TOTAL_BALLS: usize = 1;
 
+/// Stores the state of the app
 struct App {
     gl: GlGraphics,
-    balls: [Rc<RefCell<Ball>>; TOTAL_BALLS],
+    balls: [Ball; TOTAL_BALLS],
 }
 
-#[derive(Clone)]
+/// Used to create Ball objects
 #[derive(Debug)]
-enum Hittable {
-    Ball(Weak<RefCell<Ball>>),
-    Wall(Wall),
+struct BallBuilder {
+    pos_x: f32,
+    pos_y: f32,
+    vel_x: f32,
+    vel_y: f32,
+    radius: f32,
+    color: [f32; 4],
 }
 
 #[derive(Debug)]
@@ -38,94 +41,62 @@ struct Ball {
     vel_y: f32,
     radius: f32,
     color: [f32; 4],
-    // Each ball stores its next collision
-    collision: Option<Collision>,
+    id: usize,
+    coll_object: Hittable,
+    coll_time: f32,
 }
 
 #[derive(Debug)]
-#[derive(Clone)]
-struct Collision {
-    time: f32,
-    object: Hittable,
-}
-
-#[derive(Clone)]
-#[derive(Debug)]
+#[derive(Copy, Clone)]
 enum Wall {
     Vertical,
     Horisontal,
 }
 
+#[derive(Debug)]
+enum Hittable {
+    Ball(usize), // The ball's app_id
+    Wall(Wall),
+    None,
+}
+
 impl App {
-    fn new(gl: GlGraphics, balls: [Rc<RefCell<Ball>>; TOTAL_BALLS]) -> App {
-        for ball in balls.iter() {
-            let ver_time = ball.borrow().hits_wall(&Wall::Vertical);
-            let hor_time = ball.borrow().hits_wall(&Wall::Horisontal);
-
-            let wall_coll = if ver_time < hor_time {
-                Collision {
-                    time: ver_time,
-                    object: Hittable::Wall(Wall::Vertical),
-                }
-            } else {
-                Collision {
-                    time: hor_time,
-                    object: Hittable::Wall(Wall::Horisontal),
-                }
-            };
-
-            let collision = balls.iter().fold(wall_coll, |min_coll, ball2| {
-                let ball_time = ball.borrow().hits_ball(&ball2.borrow());
-                if min_coll.time > ball_time {
-                    Collision {
-                        time: ball_time,
-                        object: Hittable::Ball(Rc::downgrade(ball2))
-                    }
+    /// Create a new app
+    fn new(gl: GlGraphics, balls: [BallBuilder; TOTAL_BALLS]) -> App {
+        let balls = (0..TOTAL_BALLS).map(|b| {
+            let ball = &balls[b];
+            let ver_coll = ball.hits_wall(&Wall::Vertical);
+            let hor_coll = ball.hits_wall(&Wall::Horisontal);
+            let wall_tuple = (
+                ver_coll.min(hor_coll),
+                Hittable::Wall(if ver_coll < hor_coll {
+                    Wall::Vertical
                 } else {
-                    min_coll
+                    Wall::Horisontal
+                }),
+            );
+            let ball_tuple = balls.iter().fold(wall_tuple, |min, ball2| {
+                let time = ball.hits_ball(ball2);
+                if min.0 > time {
+                    (time, Hittable::Ball(b))
+                } else {
+                    min
                 }
-            }).into();
-            
-            ball.borrow_mut().collision = collision;
-        }
+            });
+            Ball {
+                pos_x: ball.pos_x,
+                pos_y: ball.pos_y,
+                vel_x: ball.vel_x,
+                vel_y: ball.vel_y,
+                radius: ball.radius,
+                color: ball.color,
+                id: b,
+                coll_object: ball_tuple.1,
+                coll_time: ball_tuple.0,
+            }
+        }).collect::<Vec<Ball>>().try_into().unwrap();
         App { gl, balls }
     }
-
-    fn calculate_collisions(&self, ball: &Rc<RefCell<Ball>>) {
-        let ver_time = ball.borrow().hits_wall(&Wall::Vertical);
-        let hor_time = ball.borrow().hits_wall(&Wall::Horisontal);
-
-        let wall_coll = if ver_time < hor_time {
-            Collision {
-                time: ver_time,
-                object: Hittable::Wall(Wall::Vertical),
-            }
-        } else {
-            Collision {
-                time: hor_time,
-                object: Hittable::Wall(Wall::Horisontal),
-            }
-        };
-        let coll = self.balls.iter().fold(wall_coll, |min_coll, ball2| {
-            let ball_time = ball.borrow().hits_ball(&ball2.borrow());
-            if ball2.borrow().collision.clone().unwrap().time > ball_time {
-                ball2.borrow_mut().collision = Collision {
-                    time: ball_time,
-                    object: Hittable::Ball(Rc::downgrade(ball2))
-                }.into()
-            }
-            if ball_time > min_coll.time {
-                Collision {
-                    time: ball_time,
-                    object: Hittable::Ball(Rc::downgrade(&ball)),
-                }
-            } else {
-                min_coll
-            }
-        });
-        ball.borrow_mut().collision = Some(coll);
-    }
-
     /// Render the app
     fn render(&mut self, args: &RenderArgs) {
         use graphics::*;
@@ -136,7 +107,6 @@ impl App {
 
             // Draw each ball on the screen
             for ball in self.balls.iter() {
-                let ball = ball.borrow();
                 let ball_location = ellipse::circle(
                     ball.pos_x as f64,
                     ball.pos_y as f64,
@@ -151,77 +121,64 @@ impl App {
             }
         })
     }
-
-    fn update(&mut self, _args: &UpdateArgs) {
+    /// Update the app
+    fn update(&mut self, args: &UpdateArgs) {
         let mut time_left = 1.0;
-        let mut looping_threshold = 1000;
-        loop {
-            // Find the first ball to collide
-            let first_coll_option = self.balls.iter()
-                .fold(None, |min: Option<Collision>, ball| {
-                let coll = ball.borrow().collision.clone().unwrap();
-                if coll.time > time_left { return min }
-                match min {
-                    Some(min_coll) if min_coll.time > coll.time => Some(coll),
-                    Some(min_coll) => Some(min_coll),
-                    None => Some(coll),
+        let mut loop_threshold = 100; // Just in case of an endless loop
+
+        while loop_threshold > 0 {
+            let b: usize = self.balls.iter().fold(0, |m, ball| {
+                if ball.coll_time > self.balls[m].coll_time {
+                    m
+                } else {
+                    ball.id
                 }
-                });
-            // Exit the loop if there is no such ball
-            let Some(first_coll) = first_coll_option else { break };
-            // If there is one, roll all the balls and perform the collision
-            for ball in self.balls.iter() {
-                ball.borrow_mut().roll(first_coll.time);
+            });
+            let coll_time = self.balls[b].coll_time;
+            // println!("{}", coll_time);
+            if coll_time > time_left { break }
+            for ball in self.balls.iter_mut() {
+                ball.roll(coll_time);
             }
-            match first_coll.object {
-                Hittable::Ball(_) => (),
-                Hittable::Wall(ref wall) => {
-                    println!("BAM! Ball crashes into wall.");
-                    ball.borrow_mut().bounce_against_wall(&wall);
-                    self.calculate_collisions(ball);
-                }
-            }
-            time_left -= first_coll.time;
-            // Some safety against eternal loops
-            if looping_threshold < 0 { 
-                for ball in self.balls.iter() {
-                    let (pos_x, pos_y) = (ball.borrow().pos_x, ball.borrow().pos_y);
-                    println!("{}, {}", pos_x, pos_y);
-                }
-                panic!("The program entered an eternal loop!")
-            };
-            looping_threshold -= 1;
-        }
-        for ball in self.balls.iter_mut() {
-            ball.borrow_mut().roll(time_left);
-        }
-    }
-    /*
-    fn update(&mut self, _args: &UpdateArgs) {
-        let mut inner_time = 0.0;
-        for ball in self.balls.iter() {
-            if coll.occurs_now(1.0) {
-                let ball1 = coll.first.upgrade().unwrap();
-                match &coll.second {
-                    Hittable::Ball(_) => {
-                        // Clash the two balls
-                    },
-                    Hittable::Wall(wall) => {
-                        self.roll_balls(coll.time - inner_time);
-                        ball1.bounce_against_wall(&wall);
+            match self.balls[b].coll_object {
+                Hittable::Ball(_) => todo!("Implement ball collisions"),
+                Hittable::Wall(wall) => {
+                    println!("HEY! The ball actually hit the wall! AMAZING!");
+                    // Bounce the ball against the wall
+                    self.balls[b].bounce_against_wall(&wall);
+                    // Find & save the next collision
+                    let ver_coll = self.balls[b].hits_wall(&Wall::Vertical);
+                    let hor_coll = self.balls[b].hits_wall(&Wall::Horisontal);
+                    self.balls[b].coll_time = ver_coll.min(hor_coll);
+                    self.balls[b].coll_object = Hittable::Wall(
+                        if ver_coll < hor_coll {
+                            Wall::Vertical
+                        } else {
+                            Wall::Horisontal
+                        }
+                    );
+                    for b2 in 0..TOTAL_BALLS {
+                        let coll = self.balls[b].hits_ball(&self.balls[b2]);
+                        if self.balls[b2].coll_time > coll {
+                            self.balls[b2].coll_time = coll;
+                            self.balls[b2].coll_object = Hittable::Ball(b);
+                        }
+                        if self.balls[b].coll_time > coll {
+                            self.balls[b].coll_time = coll;
+                            self.balls[b].coll_object = Hittable::Ball(b2);
+                        }
                     }
-                };
-                inner_time += coll.time;
-            } else {
-                self.roll_balls(1.0 - inner_time);
-                break;
+                },
+                Hittable::None => (),
             }
-        }
-        for coll in self.collisions.iter_mut() {
-            coll.time -= 1.0;
+            time_left -= coll_time;
+            loop_threshold -= 1;
+        };
+
+        for ball in self.balls.iter_mut() {
+            ball.roll(time_left);
         }
     }
-    */
 }
 
 impl Ball {
@@ -229,9 +186,7 @@ impl Ball {
     fn roll(&mut self, period: f32) {
         self.pos_x = self.pos_x + self.vel_x * period;
         self.pos_y = self.pos_y + self.vel_y * period;
-        if let Some(coll) = &mut self.collision {
-            coll.time -= period;
-        }
+        self.coll_time -= period;
     }
 
     /// Calculate how mush time it will take for a ball to hit a certain wall
@@ -245,18 +200,24 @@ impl Ball {
         let time = match wall {
             Wall::Vertical => {
                 if vel_x == 0.0 {
+                    println!("Ball is moving parallel to the vertical wall");
                     f32::INFINITY
                 } else {
-                    let sol = SCR_WIDTH as f32 - (pos_x + radius) / vel_x;
-                    if sol >= 0.0 { sol } else { f32::INFINITY }
+                    let sol1 = (SCR_WIDTH as f32 - (pos_x + radius)) / vel_x;
+                    let sol2 = (radius - pos_x) / vel_x;
+                    println!("Ball will meet wall in {} or {}", sol1, sol2);
+                    sol1.max(sol2)
                 }
             },
             Wall::Horisontal => {
                 if vel_y == 0.0 {
+                    println!("Ball is moving parallel to the horisontal wall");
                     f32::INFINITY
                 } else {
-                    let sol = SCR_WIDTH as f32 - (pos_y + radius) / vel_y;
-                    if sol >= 0.0 { sol } else { f32::INFINITY }
+                    let sol1 = (SCR_WIDTH as f32 - (pos_y + radius)) / vel_y;
+                    let sol2 = (radius - pos_y) / vel_y;
+                    println!("Ball will meet wall in {} or {}", sol1, sol2);
+                    sol1.max(sol2)
                 }
             },
         };
@@ -289,34 +250,84 @@ impl Ball {
 
     /// Change the position and velocity of the ball when it hits a wall
     fn bounce_against_wall(&mut self, wall: &Wall) {
+        println!("BOUNCING...");
         match wall {
-            Wall::Vertical => {
-                self.vel_x = -self.vel_x
-            },
+            Wall::Vertical => self.vel_x = -self.vel_x,
             Wall::Horisontal => self.vel_y = -self.vel_y,
         }
     }
 }
 
-impl Collision {
-    fn occurs_now(&self, period: f32) -> bool {
-        self.time < period
+impl BallBuilder {
+    /// Calculate how mush time it will take for a ball to hit a certain wall
+    fn hits_wall(&self, wall: &Wall) -> f32 {
+        let pos_x = self.pos_x;
+        let pos_y = self.pos_y;
+        let vel_x = self.vel_x;
+        let vel_y = self.vel_y;
+        let radius = self.radius;
+
+        let time = match wall {
+            Wall::Vertical => {
+                if vel_x == 0.0 {
+                    println!("Ball is moving parallel to the vertical wall");
+                    f32::INFINITY
+                } else {
+                    let sol1 = (SCR_WIDTH as f32 - (pos_x + radius)) / vel_x;
+                    let sol2 = (radius - pos_x) / vel_x;
+                    println!("Ball will meet wall in {} or {}", sol1, sol2);
+                    sol1.max(sol2)
+                }
+            },
+            Wall::Horisontal => {
+                if vel_y == 0.0 {
+                    println!("Ball is moving parallel to the horisontal wall");
+                    f32::INFINITY
+                } else {
+                    let sol1 = (SCR_WIDTH as f32 - (pos_y + radius)) / vel_y;
+                    let sol2 = (radius - pos_y) / vel_y;
+                    println!("Ball will meet wall in {} or {}", sol1, sol2);
+                    sol1.max(sol2)
+                }
+            },
+        };
+        time
     }
 
-    fn update_time(&mut self, period: f32) {
-        self.time -= period;
+    /// Calculate how much time will it take for to balls to hit each other
+    fn hits_ball(&self, other: &BallBuilder) -> f32 {
+        // Calculate relative ball properties
+        let vx = self.vel_x - other.vel_x;
+        let vy = self.vel_y - other.vel_y;
+        let px = self.pos_x - other.pos_x;
+        let py = self.pos_y - other.pos_y;
+        let r = self.radius + other.radius;
+
+        // These will be used in the computation
+        let a = vx * vx + vy * vy;
+        let b = vx * py + vy * px;
+
+        // Half the discriminant for finding time
+        let discriminant1 = a * r * r - b * b;
+
+        // Finally, the answer
+        let time = if discriminant1 >= 0.0 {
+            let sol = (-(vx * px + vy * py) - discriminant1.sqrt()) / a;
+            if sol <= 0.0 { f32::INFINITY } else { sol }
+        } else { f32::INFINITY };
+        time
     }
+
 }
 
 fn main() {
-    let ball = Ball {
-        pos_x: 100.0,
-        pos_y: 200.0,
-        vel_x: 1.0,
-        vel_y: 0.0,
+    let ball = BallBuilder {
+        pos_x: 400.0,
+        pos_y: 300.0,
+        vel_x: 5.0,
+        vel_y: 6.0,
         radius: 100.0,
         color: graphics::color::CYAN,
-        collision: None,
     };
 
     // Change this to OpenGL::V2_1 if not working.
@@ -332,7 +343,7 @@ fn main() {
     // Create a new game and run it.
     let mut app = App::new (
         GlGraphics::new(opengl),
-        [Rc::new(RefCell::new(ball))],
+        [ball],
     );
 
     let mut events = Events::new(EventSettings::new());
