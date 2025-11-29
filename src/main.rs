@@ -14,7 +14,7 @@ use std::f32;
 static SCR_WIDTH: u32 = 1000;
 static SCR_HEIGHT: u32 = 1000;
 
-static TOTAL_BALLS: usize = 3;
+static TOTAL_BALLS: usize = 4;
 
 /// Stores the state of the app
 struct App {
@@ -73,10 +73,10 @@ impl App {
                     Wall::Horisontal
                 }),
             );
-            let ball_tuple = balls.iter().fold(wall_tuple, |min, ball2| {
-                let time = ball.hits_ball(ball2);
+            let ball_tuple = (0..TOTAL_BALLS).fold(wall_tuple, |min, b2| {
+                let time = ball.hits_ball(&balls[b2]);
                 if min.0 > time {
-                    (time, Hittable::Ball(b))
+                    (time, Hittable::Ball(b2))
                 } else {
                     min
                 }
@@ -105,7 +105,7 @@ impl App {
 
         self.gl.draw(args.viewport(), |c, gl| {
             // Clear the screen
-            clear(graphics::color::PURPLE, gl);
+            clear(graphics::color::BLACK, gl);
 
             // Draw each ball on the screen
             for ball in self.balls.iter() {
@@ -138,7 +138,9 @@ impl App {
                 }
             });
             let coll_time = self.balls[b].coll.time;
-            // println!("{}", coll_time);
+            if coll_time == 0.0 {
+                println!("DOUBLE COLLISION!!!");
+            }
             if coll_time > time_left { break }
             for ball in self.balls.iter_mut() {
                 ball.roll(coll_time);
@@ -173,7 +175,7 @@ impl App {
                     );
                     for b3 in 0..TOTAL_BALLS {
                         let coll13 = self.balls[b].hits_ball(&self.balls[b3]);
-                        let coll23 = self.balls[b2].hits_ball(&self.balls[b2]);
+                        let coll23 = self.balls[b2].hits_ball(&self.balls[b3]);
                         if self.balls[b3].coll.time > coll13 {
                             self.balls[b3].coll.time = coll13;
                             self.balls[b3].coll.object = Hittable::Ball(b);
@@ -310,45 +312,47 @@ impl Ball<Collision> {
 
     /// Change the velocity of a ball when it hits another ball
     fn bounce_against_ball(&mut self, other: &mut Ball<Collision>) {
-        // TODO: Make the balls bounce, not stick and stop
-        self.vel_x = 0.0;
-        self.vel_y = 0.0;
-        other.vel_x = 0.0;
-        other.vel_y = 0.0;
+        // Short names
+        let v1x = self.vel_x;
+        let v1y = self.vel_y;
+        let v2x = other.vel_x;
+        let v2y = other.vel_y;
+        let m1 = self.mass;
+        let m2 = other.mass;
+        // The vector, joining the centers of the 2 balls (base)
+        let bx = self.pos_x - other.pos_x;
+        let by = self.pos_y - other.pos_y;
+        let b_square = bx * bx + by * by;
+        // Projections of the balls' velocities on the base vector
+        let p1x = (v1x * bx + v1y * by) * bx / b_square;
+        let p1y = (v1x * bx + v1y * by) * by / b_square;
+        let p2x = (v2x * bx + v2y * by) * bx / b_square;
+        let p2y = (v2x * bx + v2y * by) * by / b_square;
+        // The tangent speeds
+        let t1x = v1x - p1x;
+        let t1y = v1y - p1y;
+        let t2x = v2x - p2x;
+        let t2y = v2y - p2y;
+        // Projected speeds after collision
+        let pc1x = (p1x * m1 - p1x * m2 + 2.0 * p2x * m2) / (m1 + m2);
+        let pc1y = (p1y * m1 - p1y * m2 + 2.0 * p2y * m2) / (m1 + m2);
+        let pc2x = (p2x * m2 - p2x * m1 + 2.0 * p1x * m1) / (m1 + m2);
+        let pc2y = (p2y * m2 - p2y * m1 + 2.0 * p1y * m1) / (m1 + m2);
+        /*
+        let pc1x = p2x;
+        let pc1y = p2y;
+        let pc2x = p1x;
+        let pc2y = p1y;
+        */
+        // Final velocities
+        self.vel_x = pc1x + t1x;
+        self.vel_y = pc1y + t1y;
+        other.vel_x = pc2x + t2x;
+        other.vel_y = pc2y + t2y;
     }
 }
 
 fn main() {
-    let ball = Ball {
-        pos_x: 400.0,
-        pos_y: 300.0,
-        vel_x: -5.5,
-        vel_y: 3.2,
-        radius: 5.0,
-        mass: 20.0,
-        color: graphics::color::RED,
-        coll: UndefinedCollision,
-    };
-    let ball2 = Ball {
-        pos_x: 600.0,
-        pos_y: 500.0,
-        vel_x: -2.0,
-        vel_y: 7.0,
-        radius: 20.0,
-        mass: 10.0,
-        color: graphics::color::CYAN,
-        coll: UndefinedCollision,
-    };
-    let ball3 = Ball {
-        pos_x: 800.0,
-        pos_y: 400.0,
-        vel_x: -1.0,
-        vel_y: -3.0,
-        radius: 30.0,
-        mass: 1.0,
-        color: graphics::color::YELLOW,
-        coll: UndefinedCollision,
-    };
 
     // Change this to OpenGL::V2_1 if not working.
     let opengl = OpenGL::V3_2;
@@ -363,7 +367,48 @@ fn main() {
     // Create a new game and run it.
     let mut app = App::new (
         GlGraphics::new(opengl),
-        [ball, ball2, ball3],
+        [
+            Ball {
+                pos_x: 300.0,
+                pos_y: 300.0,
+                vel_x: 0.0,
+                vel_y: 0.0,
+                radius: 50.0,
+                mass: 1.0,
+                color: graphics::color::RED,
+                coll: UndefinedCollision,
+            },
+            Ball {
+                pos_x: 400.0,
+                pos_y: 300.0,
+                vel_x: 0.0,
+                vel_y: 0.0,
+                radius: 50.0,
+                mass: 1.0,
+                color: graphics::color::WHITE,
+                coll: UndefinedCollision,
+            },
+            Ball {
+                pos_x: 500.0,
+                pos_y: 300.0,
+                vel_x: 0.0,
+                vel_y: 0.0,
+                radius: 50.0,
+                mass: 1.0,
+                color: graphics::color::YELLOW,
+                coll: UndefinedCollision,
+            },
+            Ball {
+                pos_x: 900.0,
+                pos_y: 300.0,
+                vel_x: -10.0,
+                vel_y: 0.0,
+                radius: 50.0,
+                mass: 1.0,
+                color: graphics::color::CYAN,
+                coll: UndefinedCollision,
+            },
+        ],
     );
 
     let mut events = Events::new(EventSettings::new());
