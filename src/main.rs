@@ -153,22 +153,33 @@ impl App {
                     self.balls[b2].coll.time = wall_tuple2.0;
                     self.balls[b2].coll.object = wall_tuple2.1;
                     for b3 in 0..TOTAL_BALLS {
-                        let coll13 = self.balls[b].hits_ball(&self.balls[b3]);
-                        let coll23 = self.balls[b2].hits_ball(&self.balls[b3]);
+                        let mut bounces_changed_ball = false;
                         if let Hittable::Ball(k) = self.balls[b3].coll.object {
                             if k == b || k == b2 {
+                                bounces_changed_ball = true;
                                 let wall_tuple3 = self.balls[b3].hits_closest_wall();
                                 self.balls[b3].coll.time = wall_tuple3.0;
                                 self.balls[b3].coll.object = wall_tuple3.1;
+                                for b4 in 0..TOTAL_BALLS {
+                                    let coll = self.balls[b3].hits_ball(&self.balls[b4]);
+                                    if self.balls[b3].coll.time > coll {
+                                        self.balls[b3].coll.time = coll;
+                                        self.balls[b3].coll.object = Hittable::Ball(b4);
+                                    }
+                                }
                             }
                         }
-                        if self.balls[b3].coll.time > coll13 {
-                            self.balls[b3].coll.time = coll13;
-                            self.balls[b3].coll.object = Hittable::Ball(b);
-                        }
-                        if self.balls[b3].coll.time > coll23 {
-                            self.balls[b3].coll.time = coll23;
-                            self.balls[b3].coll.object = Hittable::Ball(b2);
+                        let coll13 = self.balls[b].hits_ball(&self.balls[b3]);
+                        let coll23 = self.balls[b2].hits_ball(&self.balls[b3]);
+                        if !bounces_changed_ball {
+                            if self.balls[b3].coll.time > coll13 {
+                                self.balls[b3].coll.time = coll13;
+                                self.balls[b3].coll.object = Hittable::Ball(b);
+                            }
+                            if self.balls[b3].coll.time > coll23 {
+                                self.balls[b3].coll.time = coll23;
+                                self.balls[b3].coll.object = Hittable::Ball(b2);
+                            }
                         }
                         if self.balls[b].coll.time > coll13 {
                             self.balls[b].coll.time = coll13;
@@ -349,13 +360,13 @@ fn main() {
 
     // Initialize all balls
     let mut rng = rand::rng();
-    let balls = (0..TOTAL_BALLS).map(|i| {
+    let balls = (0..TOTAL_BALLS).map(|_i| {
         Ball {
-            pos_x: rng.random_range(0.0..(SCR_WIDTH as f32)),
-            pos_y: rng.random_range(0.0..(SCR_HEIGHT as f32)),
-            vel_x: rng.random_range(-2.0..2.0),
-            vel_y: rng.random_range(-2.0..2.0),
-            radius: 10.0,
+            pos_x: rng.random_range(20.0..(SCR_WIDTH as f32 - 20.0)),
+            pos_y: rng.random_range(20.0..(SCR_HEIGHT as f32 - 20.0)),
+            vel_x: rng.random_range(-1.0..1.0),
+            vel_y: rng.random_range(-1.0..1.0),
+            radius: 20.0,
             mass: 1.0,
             color: [
                 rng.random_range(0.5..1.0),
