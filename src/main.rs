@@ -2,19 +2,21 @@ extern crate glutin_window;
 extern crate graphics;
 extern crate opengl_graphics;
 extern crate piston;
+extern crate rand;
 
 use glutin_window::GlutinWindow as Window;
 use opengl_graphics::{GlGraphics, OpenGL};
 use piston::event_loop::{EventSettings, Events};
 use piston::input::{RenderArgs, RenderEvent, UpdateArgs, UpdateEvent};
 use piston::window::WindowSettings;
+use rand::prelude::*;
 
 use std::f32;
 
 static SCR_WIDTH: u32 = 1000;
 static SCR_HEIGHT: u32 = 1000;
 
-static TOTAL_BALLS: usize = 4;
+static TOTAL_BALLS: usize = 100;
 
 /// Stores the state of the app
 struct App {
@@ -63,16 +65,7 @@ impl App {
     fn new(gl: GlGraphics, balls: [Ball<UndefinedCollision>; TOTAL_BALLS]) -> App {
         let balls = (0..TOTAL_BALLS).map(|b| {
             let ball = &balls[b];
-            let ver_coll = ball.hits_wall(&Wall::Vertical);
-            let hor_coll = ball.hits_wall(&Wall::Horisontal);
-            let wall_tuple = (
-                ver_coll.min(hor_coll),
-                Hittable::Wall(if ver_coll < hor_coll {
-                    Wall::Vertical
-                } else {
-                    Wall::Horisontal
-                }),
-            );
+            let wall_tuple = ball.hits_closest_wall();
             let ball_tuple = (0..TOTAL_BALLS).fold(wall_tuple, |min, b2| {
                 let time = ball.hits_ball(&balls[b2]);
                 if min.0 > time {
@@ -139,7 +132,7 @@ impl App {
             });
             let coll_time = self.balls[b].coll.time;
             if coll_time == 0.0 {
-                println!("DOUBLE COLLISION!!!");
+                eprintln!("A double collision occured. It may be handled incorrectly.");
             }
             if coll_time > time_left { break }
             for ball in self.balls.iter_mut() {
@@ -147,35 +140,28 @@ impl App {
             }
             match self.balls[b].coll.object {
                 Hittable::Ball(b2) => {
-                    println!("Ball #{} hits ball #{}", b, b2);
+                    // println!("Ball #{} hits ball #{}", b, b2);
                     let (b, b2) = (b.min(b2), b.max(b2));
                     // Bounce the balls against each other
                     let (former_b, latter_b) = self.balls.split_at_mut(b + 1);
                     former_b[b].bounce_against_ball(&mut latter_b[b2 - b - 1]);
                     // Find & save the next collision
-                    let ver_coll1 = self.balls[b].hits_wall(&Wall::Vertical);
-                    let hor_coll1 = self.balls[b].hits_wall(&Wall::Horisontal);
-                    self.balls[b].coll.time = ver_coll1.min(hor_coll1);
-                    self.balls[b].coll.object = Hittable::Wall(
-                        if ver_coll1 < hor_coll1 {
-                            Wall::Vertical
-                        } else {
-                            Wall::Horisontal
-                        }
-                    );
-                    let ver_coll2 = self.balls[b2].hits_wall(&Wall::Vertical);
-                    let hor_coll2 = self.balls[b2].hits_wall(&Wall::Horisontal);
-                    self.balls[b2].coll.time = ver_coll2.min(hor_coll2);
-                    self.balls[b2].coll.object = Hittable::Wall(
-                        if ver_coll2 < hor_coll2 {
-                            Wall::Vertical
-                        } else {
-                            Wall::Horisontal
-                        }
-                    );
+                    let wall_tuple1 = self.balls[b].hits_closest_wall();
+                    self.balls[b].coll.time = wall_tuple1.0;
+                    self.balls[b].coll.object = wall_tuple1.1;
+                    let wall_tuple2 = self.balls[b2].hits_closest_wall();
+                    self.balls[b2].coll.time = wall_tuple2.0;
+                    self.balls[b2].coll.object = wall_tuple2.1;
                     for b3 in 0..TOTAL_BALLS {
                         let coll13 = self.balls[b].hits_ball(&self.balls[b3]);
                         let coll23 = self.balls[b2].hits_ball(&self.balls[b3]);
+                        if let Hittable::Ball(k) = self.balls[b3].coll.object {
+                            if k == b || k == b2 {
+                                let wall_tuple3 = self.balls[b3].hits_closest_wall();
+                                self.balls[b3].coll.time = wall_tuple3.0;
+                                self.balls[b3].coll.object = wall_tuple3.1;
+                            }
+                        }
                         if self.balls[b3].coll.time > coll13 {
                             self.balls[b3].coll.time = coll13;
                             self.balls[b3].coll.object = Hittable::Ball(b);
@@ -196,20 +182,13 @@ impl App {
 
                 },
                 Hittable::Wall(wall) => {
-                    println!("Ball #{} hits {:?} wall", b, wall);
+                    // println!("Ball #{} hits {:?} wall", b, wall);
                     // Bounce the ball against the wall
                     self.balls[b].bounce_against_wall(&wall);
                     // Find & save the next collision
-                    let ver_coll = self.balls[b].hits_wall(&Wall::Vertical);
-                    let hor_coll = self.balls[b].hits_wall(&Wall::Horisontal);
-                    self.balls[b].coll.time = ver_coll.min(hor_coll);
-                    self.balls[b].coll.object = Hittable::Wall(
-                        if ver_coll < hor_coll {
-                            Wall::Vertical
-                        } else {
-                            Wall::Horisontal
-                        }
-                    );
+                    let wall_tuple = self.balls[b].hits_closest_wall();
+                    self.balls[b].coll.time = wall_tuple.0;
+                    self.balls[b].coll.object = wall_tuple.1;
                     for b2 in 0..TOTAL_BALLS {
                         let coll = self.balls[b].hits_ball(&self.balls[b2]);
                         if self.balls[b2].coll.time > coll {
@@ -245,23 +224,23 @@ impl<Tag> Ball<Tag> {
         let time = match wall {
             Wall::Vertical => {
                 if vel_x == 0.0 {
-                    println!("Ball is moving parallel to the vertical wall");
+                    // println!("Ball is moving parallel to the vertical wall");
                     f32::INFINITY
                 } else {
                     let sol1 = (SCR_WIDTH as f32 - (pos_x + radius)) / vel_x;
                     let sol2 = (radius - pos_x) / vel_x;
-                    println!("Ball will hit wall in {} or {}", sol1, sol2);
+                    // println!("Ball will hit wall in {} or {}", sol1, sol2);
                     sol1.max(sol2)
                 }
             },
             Wall::Horisontal => {
                 if vel_y == 0.0 {
-                    println!("Ball is moving parallel to the horisontal wall");
+                    // println!("Ball is moving parallel to the horisontal wall");
                     f32::INFINITY
                 } else {
                     let sol1 = (SCR_WIDTH as f32 - (pos_y + radius)) / vel_y;
                     let sol2 = (radius - pos_y) / vel_y;
-                    println!("Ball will hit wall in {} or {}", sol1, sol2);
+                    // println!("Ball will hit wall in {} or {}", sol1, sol2);
                     sol1.max(sol2)
                 }
             },
@@ -291,6 +270,17 @@ impl<Tag> Ball<Tag> {
             if sol <= 0.0 { f32::INFINITY } else { sol }
         } else { f32::INFINITY };
         time
+    }
+
+    /// Calculate which wall does the ball hit first; return wall & the time
+    fn hits_closest_wall(&self) -> (f32, Hittable) {
+        let ver_coll = self.hits_wall(&Wall::Vertical);
+        let hor_coll = self.hits_wall(&Wall::Horisontal);
+        if hor_coll > ver_coll {
+            (ver_coll, Hittable::Wall(Wall::Vertical))
+        } else {
+            (hor_coll, Hittable::Wall(Wall::Horisontal))
+        }
     }
 }
 
@@ -338,12 +328,6 @@ impl Ball<Collision> {
         let pc1y = (p1y * m1 - p1y * m2 + 2.0 * p2y * m2) / (m1 + m2);
         let pc2x = (p2x * m2 - p2x * m1 + 2.0 * p1x * m1) / (m1 + m2);
         let pc2y = (p2y * m2 - p2y * m1 + 2.0 * p1y * m1) / (m1 + m2);
-        /*
-        let pc1x = p2x;
-        let pc1y = p2y;
-        let pc2x = p1x;
-        let pc2y = p1y;
-        */
         // Final velocities
         self.vel_x = pc1x + t1x;
         self.vel_y = pc1y + t1y;
@@ -353,7 +337,6 @@ impl Ball<Collision> {
 }
 
 fn main() {
-
     // Change this to OpenGL::V2_1 if not working.
     let opengl = OpenGL::V3_2;
 
@@ -364,51 +347,30 @@ fn main() {
         .build()
         .unwrap();
 
+    // Initialize all balls
+    let mut rng = rand::rng();
+    let balls = (0..TOTAL_BALLS).map(|i| {
+        Ball {
+            pos_x: rng.random_range(0.0..(SCR_WIDTH as f32)),
+            pos_y: rng.random_range(0.0..(SCR_HEIGHT as f32)),
+            vel_x: rng.random_range(-2.0..2.0),
+            vel_y: rng.random_range(-2.0..2.0),
+            radius: 10.0,
+            mass: 1.0,
+            color: [
+                rng.random_range(0.5..1.0),
+                rng.random_range(0.5..1.0),
+                rng.random_range(0.5..1.0),
+                rng.random_range(0.5..1.0),
+            ],
+            coll: UndefinedCollision,
+        }
+    }).collect::<Vec<Ball<UndefinedCollision>>>().try_into().unwrap();
+
     // Create a new game and run it.
     let mut app = App::new (
         GlGraphics::new(opengl),
-        [
-            Ball {
-                pos_x: 300.0,
-                pos_y: 300.0,
-                vel_x: 0.0,
-                vel_y: 0.0,
-                radius: 50.0,
-                mass: 1.0,
-                color: graphics::color::RED,
-                coll: UndefinedCollision,
-            },
-            Ball {
-                pos_x: 400.0,
-                pos_y: 300.0,
-                vel_x: 0.0,
-                vel_y: 0.0,
-                radius: 50.0,
-                mass: 1.0,
-                color: graphics::color::WHITE,
-                coll: UndefinedCollision,
-            },
-            Ball {
-                pos_x: 500.0,
-                pos_y: 300.0,
-                vel_x: 0.0,
-                vel_y: 0.0,
-                radius: 50.0,
-                mass: 1.0,
-                color: graphics::color::YELLOW,
-                coll: UndefinedCollision,
-            },
-            Ball {
-                pos_x: 900.0,
-                pos_y: 300.0,
-                vel_x: -10.0,
-                vel_y: 0.0,
-                radius: 50.0,
-                mass: 1.0,
-                color: graphics::color::CYAN,
-                coll: UndefinedCollision,
-            },
-        ],
+        balls,
     );
 
     let mut events = Events::new(EventSettings::new());

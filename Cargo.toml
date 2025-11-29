@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+rand = "0.9.2"
 piston = "1.0.0"
 piston2d-graphics = "0.44.0"
 pistoncore-glutin_window = "0.72.0"
