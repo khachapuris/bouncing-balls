@@ -13,10 +13,10 @@ use rand::prelude::*;
 
 use std::f32;
 
-static SCR_WIDTH: u32 = 1000;
-static SCR_HEIGHT: u32 = 1000;
+static SCR_WIDTH: u32 = 1920;
+static SCR_HEIGHT: u32 = 1046;
 
-static TOTAL_BALLS: usize = 100;
+static TOTAL_BALLS: usize = 200;
 
 /// Stores the state of the app
 struct App {
@@ -140,11 +140,11 @@ impl App {
             }
             match self.balls[b].coll.object {
                 Hittable::Ball(b2) => {
+                    // Bounce the balls against each other
                     // println!("Ball #{} hits ball #{}", b, b2);
                     let (b, b2) = (b.min(b2), b.max(b2));
-                    // Bounce the balls against each other
-                    let (former_b, latter_b) = self.balls.split_at_mut(b + 1);
-                    former_b[b].bounce_against_ball(&mut latter_b[b2 - b - 1]);
+                    let (former, latter) = self.balls.split_at_mut(b + 1);
+                    former[b].bounce_against_ball(&mut latter[b2 - b - 1]);
                     // Find & save the next collision
                     let wall_tuple1 = self.balls[b].hits_closest_wall();
                     self.balls[b].coll.time = wall_tuple1.0;
@@ -193,8 +193,8 @@ impl App {
 
                 },
                 Hittable::Wall(wall) => {
-                    // println!("Ball #{} hits {:?} wall", b, wall);
                     // Bounce the ball against the wall
+                    // println!("Ball #{} hits {:?} wall", b, wall);
                     self.balls[b].bounce_against_wall(&wall);
                     // Find & save the next collision
                     let wall_tuple = self.balls[b].hits_closest_wall();
@@ -249,7 +249,7 @@ impl<Tag> Ball<Tag> {
                     // println!("Ball is moving parallel to the horisontal wall");
                     f32::INFINITY
                 } else {
-                    let sol1 = (SCR_WIDTH as f32 - (pos_y + radius)) / vel_y;
+                    let sol1 = (SCR_HEIGHT as f32 - (pos_y + radius)) / vel_y;
                     let sol2 = (radius - pos_y) / vel_y;
                     // println!("Ball will hit wall in {} or {}", sol1, sol2);
                     sol1.max(sol2)
@@ -268,22 +268,34 @@ impl<Tag> Ball<Tag> {
         let py = self.pos_y - other.pos_y;
         let r = self.radius + other.radius;
 
-        // These will be used in the computation
+        // Formula for finding the collision time (t):
+        //                         ____
+        //     -(px vx + py vy) - V D1'
+        // t = ------------------------
+        //            vx^2 + vy^2
+        //
+        // D1 = (vx^2 + vy^2) r^2 - (vx py - vy px)^2
+
         let a = vx * vx + vy * vy;
         let b = vx * py - vy * px;
 
-        // Half the discriminant for finding time
+        // Half the discriminant
         let discriminant1 = a * r * r - b * b;
 
         // Finally, the answer
-        let time = if discriminant1 >= 0.0 {
+        if discriminant1 >= 0.0 {
             let sol = (-(vx * px + vy * py) - discriminant1.sqrt()) / a;
-            if sol <= 0.0 { f32::INFINITY } else { sol }
-        } else { f32::INFINITY };
-        time
+            if sol >= 0.0 {
+                sol
+            } else {
+                f32::INFINITY // Moving in opposite directions
+            }
+        } else {
+            f32::INFINITY // Never touching each other
+        }
     }
 
-    /// Calculate which wall does the ball hit first; return wall & the time
+    /// Calculate which wall does the ball hit first; return the wall & time
     fn hits_closest_wall(&self) -> (f32, Hittable) {
         let ver_coll = self.hits_wall(&Wall::Vertical);
         let hor_coll = self.hits_wall(&Wall::Horisontal);
@@ -360,21 +372,29 @@ fn main() {
 
     // Initialize all balls
     let mut rng = rand::rng();
-    let balls = (0..TOTAL_BALLS).map(|_i| {
-        Ball {
-            pos_x: rng.random_range(20.0..(SCR_WIDTH as f32 - 20.0)),
-            pos_y: rng.random_range(20.0..(SCR_HEIGHT as f32 - 20.0)),
-            vel_x: rng.random_range(-1.0..1.0),
-            vel_y: rng.random_range(-1.0..1.0),
-            radius: 20.0,
-            mass: 1.0,
-            color: [
-                rng.random_range(0.5..1.0),
-                rng.random_range(0.5..1.0),
-                rng.random_range(0.5..1.0),
-                rng.random_range(0.5..1.0),
-            ],
-            coll: UndefinedCollision,
+    let balls = (0..TOTAL_BALLS).map(|i| {
+        if i < TOTAL_BALLS / 2 {
+            Ball {
+                pos_x: rng.random_range(0.0..(SCR_WIDTH as f32 / 2.0)),
+                pos_y: rng.random_range(20.0..(SCR_HEIGHT as f32 - 20.0)),
+                vel_x: rng.random_range(-0.5..0.5),
+                vel_y: rng.random_range(-0.5..0.5),
+                radius: 35.0,
+                mass: 1.0,
+                color: graphics::color::RED,
+                coll: UndefinedCollision,
+            }
+        } else {
+            Ball {
+                pos_x: rng.random_range((SCR_WIDTH as f32 / 2.0)..(SCR_WIDTH as f32 - 20.0)),
+                pos_y: rng.random_range(20.0..(SCR_HEIGHT as f32 - 20.0)),
+                vel_x: rng.random_range(-0.5..0.5),
+                vel_y: rng.random_range(-0.5..0.5),
+                radius: 35.0,
+                mass: 1.0,
+                color: graphics::color::CYAN,
+                coll: UndefinedCollision,
+            }
         }
     }).collect::<Vec<Ball<UndefinedCollision>>>().try_into().unwrap();
 
