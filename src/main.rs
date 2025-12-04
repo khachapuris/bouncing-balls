@@ -1,3 +1,5 @@
+//! This crate contains a bouncing ball simulation
+
 extern crate glutin_window;
 extern crate graphics;
 extern crate opengl_graphics;
@@ -17,6 +19,7 @@ use std::f32;
 static SCR_WIDTH: u32 = 1920;
 static SCR_HEIGHT: u32 = 1046;
 static TOTAL_BALLS: usize = 300;
+static LOOP_THRESHOLD: usize = 300;
 
 /// Store the simulation state
 struct App {
@@ -24,7 +27,7 @@ struct App {
     balls: [Ball<Collision>; TOTAL_BALLS],
 }
 
-/// Collision for balls outside of the simulation
+/// Collision for balls before entering the simulation
 #[derive(Debug)]
 struct UndefinedCollision;
 
@@ -45,7 +48,7 @@ struct Ball<Tag> {
     vel_y: f32,
     radius: f32,
     mass: f32,
-    color: [f32; 4],
+    color: [f32; 4] /* R,G,B & A respectively */,
     coll: Tag,
 }
 
@@ -127,7 +130,7 @@ impl App {
     /// Update the app
     fn update(&mut self, _args: &UpdateArgs) {
         let mut time_left = 1.0;
-        let mut loop_threshold = 100; // Just in case of an endless loop
+        let mut loop_threshold = LOOP_THRESHOLD; // Manage extreme performance
 
         while loop_threshold > 0 {
             let b: usize = self.balls.iter().fold(0, |m, ball| {
@@ -139,7 +142,7 @@ impl App {
             });
             let coll_time = self.balls[b].coll.time;
             if coll_time == 0.0 {
-                eprintln!("A double collision occured. It may be handled incorrectly.");
+                eprintln!("A double collision occurred. It may be handled incorrectly.");
             }
             if coll_time > time_left { break }
             for ball in self.balls.iter_mut() {
@@ -230,6 +233,13 @@ impl App {
             time_left -= coll_time;
             loop_threshold -= 1;
         };
+        if loop_threshold <= 0 { panic!(
+            "The simulation has become too inefficient to proceed.
+This may be caused by drastic mass differences between balls or by the total
+amount of balls not fitting into the screen together. To allow higher
+collision rates, change the LOOP_THRESHOLD static variable.
+"
+        ) }
         // Roll each ball to their final position
         for ball in self.balls.iter_mut() {
             ball.roll(time_left);
@@ -392,6 +402,7 @@ fn main() {
     let balls = (0..TOTAL_BALLS).map(|i| {
         let max_speed = 1.0;
         if i < TOTAL_BALLS / 2 {
+            // Here is how one half of the balls should look
             Ball {
                 pos_x: rng.random_range(0.0..(SCR_WIDTH as f32 / 2.0)),
                 pos_y: rng.random_range(20.0..(SCR_HEIGHT as f32 - 20.0)),
@@ -408,6 +419,7 @@ fn main() {
                 coll: UndefinedCollision,
             }
         } else {
+            // And this is how the other half of the balls should look
             Ball {
                 pos_x: rng.random_range((SCR_WIDTH as f32 / 2.0)..(SCR_WIDTH as f32 - 20.0)),
                 pos_y: rng.random_range(20.0..(SCR_HEIGHT as f32 - 20.0)),
